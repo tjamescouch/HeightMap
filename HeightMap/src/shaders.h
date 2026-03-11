@@ -96,10 +96,9 @@ vertex v2f vertexMain(device const VertexData* vertexData [[buffer(0)]],
     // Transform vertex position
     float4 viewPos = viewMatrix * pos4;
     
-    // Use proper aspect ratio from your render target
-    float aspect = 1.0;  // Adjust this to match your actual aspect ratio
+    float aspect = 1.0;
     float near = 0.1;
-    float far = 200.0;
+    float far = 500.0;
     float4x4 projMatrix = makeProjectionMatrix(fov, aspect, near, far);
     
     out.position = projMatrix * viewPos;
@@ -323,8 +322,8 @@ inline float3 applyDistanceFog(float3 color, float3 worldPos, float3 cameraPos)
 {
     // Example fog parameters
     float3 skyColor = float3(0.8, 0.8, 0.85);
-    float  fogStart = 90.0;
-    float  fogEnd   = 150.0;
+    float  fogStart = 150.0;
+    float  fogEnd   = 250.0;
     
     // Distance from camera
     float dist = length(worldPos - cameraPos);

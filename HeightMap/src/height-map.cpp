@@ -6,6 +6,7 @@
 //
 
 #include "height-map.h"
+#include "height-field.h"
 #include "math-lib.h"
 #include <simd/simd.h>   // For simd::cross, simd::normalize
 
@@ -74,81 +75,9 @@ size_t HeightMap::get_num_colors()
 }
 
 
-// Helper: Return the fractional part of x.
-static inline float fract(float x)
-{
-    return x - std::floor(x);
-}
-
-// Helper: Deterministic pseudo-random number generator.
-// Given an integer seed, returns a float in [0,1).
-static inline float pseudoRandom(int seed)
-{
-    return fract(std::sin(static_cast<float>(seed)) * 43758.5453f);
-}
-
-// Helper: Return a pseudo-random float in [minVal, maxVal] based on seed.
-static inline float randomInRange(int seed, float minVal, float maxVal)
-{
-    float r = pseudoRandom(seed);
-    return minVal + r * (maxVal - minVal);
-}
-
 float HeightMap::get_height(float x, float y)
 {
-    const float BASELINE_AMPLITUDE = 0.05f;
-    const float BASELINE_FREQ_X = 0.3f;
-    const float BASELINE_FREQ_Y = 0.3f;
-    const float MOUNTAIN_DENSITY = 0.05f;
-
-    // Baseline
-    float baseline = BASELINE_AMPLITUDE * std::sin(BASELINE_FREQ_X * x) * std::cos(BASELINE_FREQ_Y * y);
-
-    // Procedural "mountains"
-    const int   NUM_MOUNTAINS   = (int)(this->width * this->width * MOUNTAIN_DENSITY);
-    const float MIN_AMPLITUDE   = -0.3f;
-    const float MAX_AMPLITUDE   =  1.7f;
-    const float MIN_CENTER      = -this->width / 2.0f;
-    const float MAX_CENTER      =  this->width / 2.0f;
-    const float MIN_SIGMA       =  0.5f;
-    const float MAX_SIGMA       =  2.0f;
-    const float MIN_AXIS        =  0.5f;
-    const float MAX_AXIS        =  2.5f;
-    const float MAX_SQUARED_DISTANCE = 64.0f;
-
-    float mountainHeight = 0.0f;
-    for (int i = 0; i < NUM_MOUNTAINS; i++) {
-        int baseSeed = 100 * i;
-
-        float amplitude  = randomInRange(baseSeed + 1, MIN_AMPLITUDE, MAX_AMPLITUDE);
-        float centerX    = randomInRange(baseSeed + 2, MIN_CENTER,    MAX_CENTER);
-        float centerY    = randomInRange(baseSeed + 3, MIN_CENTER,    MAX_CENTER);
-        float sigma      = randomInRange(baseSeed + 4, MIN_SIGMA,     MAX_SIGMA);
-
-        float orientation = randomInRange(baseSeed + 5, 0.0f, 2.0f * float(M_PI));
-        float majorAxis   = randomInRange(baseSeed + 6, MIN_AXIS, MAX_AXIS);
-        float minorAxis   = randomInRange(baseSeed + 7, MIN_AXIS, MAX_AXIS);
-
-        float dx = x - centerX;
-        float dy = y - centerY;
-        if ((dx*dx + dy*dy) > MAX_SQUARED_DISTANCE) {
-            continue;
-        }
-
-        // Rotate (dx, dy)
-        float cosTheta = std::cos(orientation);
-        float sinTheta = std::sin(orientation);
-        float dxPrime =  dx * cosTheta + dy * sinTheta;
-        float dyPrime = -dx * sinTheta + dy * cosTheta;
-
-        float ellipseDist = (dxPrime*dxPrime)/(majorAxis*majorAxis)
-                          + (dyPrime*dyPrime)/(minorAxis*minorAxis);
-
-        float gaussian = amplitude * std::exp(-ellipseDist / (2.0f * sigma*sigma));
-        mountainHeight += gaussian;
-    }
-
-    return baseline + mountainHeight;
+    return HeightField::sampleHeight(x, y);
 }
 
 void HeightMap::build()
