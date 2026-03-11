@@ -9,10 +9,12 @@
 
 #include "common.h"
 #include "key-press.h"
-#include "camera.h"
+#include "rts-camera.h"
 #include "terrain/terrain-manager.h"
+#include "game/fog-of-war.h"
 #include <map>
 #include <memory>
+#include <vector>
 
 // Forward declarations for Metal classes
 namespace MTL {
@@ -39,6 +41,9 @@ struct FrameData
     simd::float4x4 lightViewProjMatrix;
     simd::float3   lightDir;
     float          pad1;
+    simd::float2   fogOrigin;       // world-space origin of fog grid
+    float          fogWorldSize;    // total world size of fog grid
+    float          fogPad;
 };
 
 struct ShadowUniforms
@@ -82,8 +87,10 @@ private:
     void drawTerrain(MTL::RenderCommandEncoder* pEnc);
 
     // Data
-    Camera              camera;
+    RTSCamera           camera;
     std::unique_ptr<TerrainManager> terrainManager;
+    std::unique_ptr<FogOfWar>       fogOfWar;
+    std::vector<GameUnit>           gameUnits;
 
     MTL::Device*        _pDevice;
     MTL::CommandQueue*  _pCommandQueue;
@@ -114,6 +121,7 @@ private:
     bool                    areBuffersBuilt     = false;
     int                     _frame              = 0;
     dispatch_semaphore_t    _semaphore;
+    float                   cachedAspect        = 1.0f;
 
     // Input
     std::map<long, bool>    keyState;

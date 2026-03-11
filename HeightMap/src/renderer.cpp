@@ -44,18 +44,16 @@ const static inline simd::float3 s_skyboxVertices[36] = {
     {-1, +1, -1}, {+1, -1, -1}, {+1, +1, -1}
 };
 
-const simd::float3 cameraPos = {0, 200, 0};
-const simd::float3 centerOfScene = {0.f, 0.f, 0.f};
 const simd::float3 worldUp  = simd::normalize(simd::float3{0.f, 1.f, 0.f});
 const simd::float3 lightPos = simd::float3{2000, 2000.0f, 0.0f};
-const simd::float3 lightDir = simd::normalize(centerOfScene - lightPos);
+const simd::float3 lightDir = simd::normalize(simd::float3{0.f, 0.f, 0.f} - lightPos);
 
 
 Renderer::Renderer(MTL::Device* pDevice)
 : _pDevice(pDevice->retain())
 , areBuffersBuilt(false)
 , _frame(0)
-, camera(cameraPos)
+, camera(0.0f, 0.0f, 300.0f)
 {
     this->keyState = {};
 
@@ -68,9 +66,29 @@ Renderer::Renderer(MTL::Device* pDevice)
     buildShadowSampler();
 
     // Build terrain config and manager on main thread, then generate on background
-    TerrainConfig config;  // defaults: 128-unit chunks, infinite world
+    TerrainConfig config;  // defaults: 128-unit chunks, reduced load radius
 
     terrainManager = std::make_unique<TerrainManager>(_pDevice, config);
+
+    // Fog of war: 8192 world units, 512x512 grid
+    fogOfWar = std::make_unique<FogOfWar>(8192.0f, 512);
+
+    // Static unit clusters — fog reveals around these, NOT the camera
+    // Base cluster near origin
+    gameUnits.push_back({{   0.0f,    0.0f}, 250.0f});
+    gameUnits.push_back({{  50.0f,   30.0f}, 150.0f});
+    gameUnits.push_back({{ -40.0f,  -20.0f}, 150.0f});
+
+    // Forward outpost
+    gameUnits.push_back({{ 400.0f,  300.0f}, 200.0f});
+    gameUnits.push_back({{ 450.0f,  320.0f}, 120.0f});
+
+    // Patrol group to the west
+    gameUnits.push_back({{-500.0f,  100.0f}, 180.0f});
+    gameUnits.push_back({{-550.0f,  130.0f}, 120.0f});
+
+    // Scouting position south
+    gameUnits.push_back({{ 200.0f, -600.0f}, 200.0f});
 
     std::thread([this]() {
         this->terrainManager->initialize();
@@ -434,39 +452,50 @@ void Renderer::drawMainPass(MTK::View* pView, simd::float4x4 lightViewProj)
     depthAttch->setClearDepth(1.0f);
 
     float dt = 1.0f / 60.0f;
-    float moveSpeed = 50.0f;
-    float rotationSpeed  = 10.5f;
-    float moveAmount = moveSpeed * dt;
 
-    if (this->keyState[26]) { camera.moveForward(-moveAmount); }  // W
-    if (this->keyState[22]) { camera.moveBackward(-moveAmount); } // S
-    if (this->keyState[4])  { camera.moveRight(moveAmount);   }   // A
-    if (this->keyState[7])  { camera.moveLeft(moveAmount);    }   // D
-    if (this->keyState[8])  { camera.moveUp(moveAmount);      }   // E
-    if (this->keyState[20]) { camera.moveDown(moveAmount);    }   // Q
+    // RTS Camera controls — WASD pan, Q/E rotate, arrows zoom
+    float panSpeed = camera.getPanSpeed() * dt;
 
-    float pitchAmount = rotationSpeed * dt;
-    float yawAmount   = rotationSpeed * dt;
-    float rollAmount  = rotationSpeed * dt;
+    if (this->keyState[26]) { camera.pan(0,   panSpeed); }  // W — pan forward
+    if (this->keyState[22]) { camera.pan(0,  -panSpeed); }  // S — pan backward
+    if (this->keyState[4])  { camera.pan( panSpeed, 0);  }  // A — pan left
+    if (this->keyState[7])  { camera.pan(-panSpeed, 0);  }  // D — pan right
 
-    if (this->keyState[29]) { camera.yaw(yawAmount); }     // Z
-    if (this->keyState[6])  { camera.yaw(-yawAmount); }    // C
-    if (this->keyState[82]) { camera.pitch(pitchAmount); } // Up
-    if (this->keyState[81]) { camera.pitch(-pitchAmount); }// Down
-    if (this->keyState[80]) { camera.roll(rollAmount); }   // Left
-    if (this->keyState[79]) { camera.roll(-rollAmount); }  // Right
+    float rotateAmount = camera.rotateSpeed * dt;
+    if (this->keyState[20]) { camera.rotate( rotateAmount); }  // Q — rotate left
+    if (this->keyState[8])  { camera.rotate(-rotateAmount); }  // E — rotate right
+
+    float zoomAmount = camera.zoomSpeed * dt;
+    if (this->keyState[82]) { camera.zoom(-zoomAmount); }  // Up arrow — zoom in
+    if (this->keyState[81]) { camera.zoom( zoomAmount); }  // Down arrow — zoom out
+
+    // Update camera with terrain height at focal point
+    simd::float3 focal = camera.getFocalPoint();
+    float terrainHeight = terrainManager->getHeightAt(focal.x, focal.z);
+    camera.update(dt, terrainHeight);
+
+    // Update fog of war — units reveal terrain, NOT camera
+    fogOfWar->beginFrame();
+    for (const auto& unit : gameUnits) {
+        fogOfWar->revealAroundUnit(unit.position, unit.visionRadius);
+    }
+    fogOfWar->uploadToGPU(_pDevice);
 
     // Build projection matrix on CPU
     float fov = mathlib::radians(65.0f);
-    float aspect = 1.0f;  // TODO: get from view dimensions
-    float near = 0.1f;
+    CGSize drawableSize = pView->drawableSize();
+    float aspect = static_cast<float>(drawableSize.width) / static_cast<float>(drawableSize.height);
+    cachedAspect = aspect;
+    float near = 1.0f;
     float far = 10000.0f;
     simd::float4x4 projMatrix = mathlib::makeProjectionMatrix(fov, aspect, near, far);
     simd::float4x4 viewMatrix = camera.getViewMatrix();
     simd::float4x4 viewProjMatrix = simd_mul(projMatrix, viewMatrix);
 
-    // Update terrain visibility
-    terrainManager->update(camera.getPosition(), viewProjMatrix);
+    // Update terrain visibility — stream from focal point so terrain loads where we're looking
+    simd::float3 streamPos = camera.getFocalPoint();
+    streamPos.y = camera.getPosition().y;  // keep eye height for frustum culling
+    terrainManager->update(streamPos, viewProjMatrix);
 
     // Update per-frame data
     MTL::Buffer* pFrameDataBuffer = _pFrameData[_frame];
@@ -479,6 +508,9 @@ void Renderer::drawMainPass(MTK::View* pView, simd::float4x4 lightViewProj)
     fd->lightViewProjMatrix = lightViewProj;
     fd->lightDir           = lightDir;
     fd->pad1               = 0.0f;
+    fd->fogOrigin          = {fogOfWar->getGridOffset(), fogOfWar->getGridOffset()};
+    fd->fogWorldSize       = fogOfWar->getWorldSize();
+    fd->fogPad             = 0.0f;
     pFrameDataBuffer->didModifyRange(NS::Range::Make(0, sizeof(FrameData)));
 
     MTL::CommandBuffer* cmdBuf = _pCommandQueue->commandBuffer();
@@ -512,8 +544,7 @@ void Renderer::drawSkybox(MTL::RenderCommandEncoder* enc)
     simd::float4x4 vmat = camera.getViewMatrix();
 
     float fov = mathlib::radians(65.0f);
-    float aspect = 1.0f;
-    simd::float4x4 projMatrix = mathlib::makeProjectionMatrix(fov, aspect, 0.1f, 100.0f);
+    simd::float4x4 projMatrix = mathlib::makeProjectionMatrix(fov, cachedAspect, 0.1f, 100.0f);
 
     SkyUniforms skyU;
     skyU.viewMatrix = vmat;
@@ -538,6 +569,11 @@ void Renderer::drawTerrain(MTL::RenderCommandEncoder* enc)
     // Shadow texture and sampler
     enc->setFragmentTexture(_pShadowDepthTex, 1);
     enc->setFragmentSamplerState(_pShadowSampler, 1);
+
+    // Fog of war texture at slot 2
+    if (fogOfWar->getTexture()) {
+        enc->setFragmentTexture(fogOfWar->getTexture(), 2);
+    }
 
     // Draw chunks
     terrainManager->drawTerrain(enc, _pFrameData[_frame]);

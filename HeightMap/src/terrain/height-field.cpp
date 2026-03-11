@@ -77,7 +77,7 @@ int HeightField::getMountainsForCell(int cellX, int cellZ, Mountain* out) const 
 
         m.centerX   = cellOriginX + cellHashFloat(cellX, cellZ, s + 1) * GRID_CELL_SIZE;
         m.centerZ   = cellOriginZ + cellHashFloat(cellX, cellZ, s + 2) * GRID_CELL_SIZE;
-        m.amplitude = cellHashFloat(cellX, cellZ, s + 3) * 35.0f - 5.0f;   // [-5, 30]
+        m.amplitude = cellHashFloat(cellX, cellZ, s + 3) * 18.0f - 3.0f;   // [-3, 15]
         m.sigma     = 10.0f + cellHashFloat(cellX, cellZ, s + 4) * 30.0f;   // [10, 40]
 
         float orientation = cellHashFloat(cellX, cellZ, s + 5) * 6.28318530f;
@@ -92,48 +92,8 @@ int HeightField::getMountainsForCell(int cellX, int cellZ, Mountain* out) const 
 // ── Height sampling ─────────────────────────────────────────────────────────
 
 float HeightField::sampleHeight(float x, float z) const {
-    // Continental-scale terrain (wavelength ~2500-5000 units)
-    float continental = 30.0f * fbm(x * 0.0004f, z * 0.0004f, 4);
-
-    // Regional hills (wavelength ~300-700 units)
-    float regional = 15.0f * fbm(x * 0.0015f + 137.0f, z * 0.0015f + 241.0f, 4);
-
-    // Local terrain detail (wavelength ~60-150 units)
-    float detail = 4.0f * fbm(x * 0.007f + 519.0f, z * 0.007f + 347.0f, 3);
-
-    // Ruggedness mask: concentrates mountains in certain regions
-    float ruggedness = fbm(x * 0.00025f + 700.0f, z * 0.00025f + 800.0f, 3);
-    ruggedness = std::max(0.0f, ruggedness);
-    ruggedness = ruggedness * ruggedness * 4.0f;
-    ruggedness = std::min(ruggedness, 1.0f);
-
-    // Mountain peaks from neighboring cells
-    int cx = static_cast<int>(std::floor(x / GRID_CELL_SIZE));
-    int cz = static_cast<int>(std::floor(z / GRID_CELL_SIZE));
-
-    float mountainHeight = 0.0f;
-    Mountain cellMountains[MAX_MOUNTAINS_PER_CELL];
-
-    for (int dz = -1; dz <= 1; ++dz) {
-        for (int dx = -1; dx <= 1; ++dx) {
-            int n = getMountainsForCell(cx + dx, cz + dz, cellMountains);
-            for (int i = 0; i < n; ++i) {
-                const Mountain& m = cellMountains[i];
-                float ddx = x - m.centerX;
-                float ddz = z - m.centerZ;
-                if (ddx * ddx + ddz * ddz > MOUNTAIN_MAX_SQ) continue;
-
-                float dxP =  ddx * m.cosTheta + ddz * m.sinTheta;
-                float dzP = -ddx * m.sinTheta + ddz * m.cosTheta;
-                float ellipse = (dxP * dxP) / (m.majorAxis * m.majorAxis)
-                              + (dzP * dzP) / (m.minorAxis * m.minorAxis);
-                mountainHeight += m.amplitude * std::exp(-ellipse / (2.0f * m.sigma * m.sigma));
-            }
-        }
-    }
-
-    // +10 bias shifts average height into grass zone
-    return continental + regional + detail + mountainHeight * ruggedness + 10.0f;
+    // Flat for now — debug chunk tiling
+    return 0.0f;
 }
 
 // ── Public API ───────────────────────────────────────────────────────────────

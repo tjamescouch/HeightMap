@@ -54,6 +54,9 @@ struct FrameData {
     float4x4 lightViewProjMatrix;
     float3   lightDir;
     float    pad1;
+    float2   fogOrigin;
+    float    fogWorldSize;
+    float    fogPad;
 };
 
 vertex v2f vertexMain(device const float3* positions   [[buffer(0)]],
@@ -157,10 +160,10 @@ inline float3 computeStrataColor(float height, float2 uvIn)
     const float randomnessIntensity = 0.01;
     float2 uv = float2(uvIn.x + randomnessIntensity * random(uvIn), uvIn.y + randomnessIntensity * random(uvIn));
 
-    const float baseSandLevel  = -25.0;
-    const float baseDirtLevel  = -5.0;
-    const float baseGrassLevel =  45.0;
-    const float baseSnowLevel  =  70.0;
+    const float baseSandLevel  = -6.0;
+    const float baseDirtLevel  =  2.0;
+    const float baseGrassLevel =  22.0;
+    const float baseSnowLevel  =  30.0;
 
     const float warpFreq = 5.0;
     const float warpAmpSand  = 0.07;
@@ -181,7 +184,7 @@ inline float3 computeStrataColor(float height, float2 uvIn)
     float3 sandColor  = float3(0.76, 0.70, 0.50);
     float3 dirtColor  = float3(0.4,  0.3,  0.1);
     float3 grassColor = float3(0.2,  0.4,  0.1);
-    float3 snowColor  = float3(0.8,  0.75, 0.75);
+    float3 snowColor  = float3(0.92, 0.92, 0.90);
 
     float3 strataColor;
     if (height < dynamicSandLevel) {
@@ -199,7 +202,7 @@ inline float3 computeStrataColor(float height, float2 uvIn)
     }
     else if (height < dynamicSnowLevel) {
         float t = (height - dynamicGrassLevel) / (dynamicSnowLevel - dynamicGrassLevel);
-        t = smoothstep(0.45, 0.55, t);
+        t = smoothstep(0.2, 0.9, t);
         strataColor = mix(grassColor, snowColor, t);
     }
     else {
@@ -266,8 +269,8 @@ inline float3 applyGrainNoise(float3 color, float2 uv)
 inline float3 applyDistanceFog(float3 color, float3 worldPos, float3 cameraPos)
 {
     float3 skyColor = float3(0.8, 0.8, 0.85);
-    float  fogStart = 2000.0;
-    float  fogEnd   = 6000.0;
+    float  fogStart = 800.0;
+    float  fogEnd   = 3000.0;
 
     float dist = length(worldPos - cameraPos);
     float fogFactor = smoothstep(fogStart, fogEnd, dist);
@@ -297,99 +300,42 @@ fragment half4 fragmentMain(
     v2f in [[stage_in]],
     constant FrameData* frameData [[buffer(0)]],
     texture2d<float> shadowTex    [[texture(1)]],
-    sampler shadowSampler         [[sampler(1)]]
+    sampler shadowSampler         [[sampler(1)]],
+    texture2d<float> fogTex       [[texture(2)]]
 )
 {
     //---------------------------------------------------------
-    // (1) Triplanar setup
+    // (1) Normal — use geometry normal directly (clean for RTS)
     //---------------------------------------------------------
-    float3 N_geom = normalize(in.normal);
-
-    float3 absN = abs(N_geom);
-    float3 blend = absN / (absN.x + absN.y + absN.z + 0.001);
-
-    float texScale = 0.1;
-    float2 uvTop   = in.worldPos.xz * texScale;   // Y-facing surfaces
-    float2 uvFront = in.worldPos.xy * texScale;    // Z-facing surfaces
-    float2 uvSide  = in.worldPos.yz * texScale;    // X-facing surfaces
+    float3 N = normalize(in.normal);
 
     //---------------------------------------------------------
-    // (2) Triplanar bump mapping (world-space normals)
-    //---------------------------------------------------------
-    float eps = 0.01;
-    float bumpStrength = 0.009;
-
-    // Y-facing projection (XZ plane)
-    float hY0 = sampleBumpHeight(uvTop);
-    float hYx = sampleBumpHeight(uvTop + float2(eps, 0));
-    float hYz = sampleBumpHeight(uvTop + float2(0, eps));
-    float3 bY = float3(-(hYx - hY0), 0, -(hYz - hY0));
-
-    // Z-facing projection (XY plane)
-    float hZ0 = sampleBumpHeight(uvFront);
-    float hZx = sampleBumpHeight(uvFront + float2(eps, 0));
-    float hZy = sampleBumpHeight(uvFront + float2(0, eps));
-    float3 bZ = float3(-(hZx - hZ0), -(hZy - hZ0), 0);
-
-    // X-facing projection (YZ plane)
-    float hX0 = sampleBumpHeight(uvSide);
-    float hXy = sampleBumpHeight(uvSide + float2(eps, 0));
-    float hXz = sampleBumpHeight(uvSide + float2(0, eps));
-    float3 bX = float3(0, -(hXy - hX0), -(hXz - hX0));
-
-    float3 worldBump = (bY * blend.y + bZ * blend.z + bX * blend.x) * bumpStrength / eps;
-    float3 N_bumped = normalize(N_geom + worldBump);
-
-    //---------------------------------------------------------
-    // (3) Basic lighting
+    // (2) Lighting
     //---------------------------------------------------------
     float3 cameraPos   = frameData->cameraPosition;
-    float3 viewDir     = normalize(cameraPos - in.worldPos);
     float3 lightDir    = normalize(frameData->lightDir);
     float3 lightColor  = float3(0.95, 0.95, 0.9);
-    float3 ambientColor= 0.4 * float3(0.5, 0.5, 0.6);
+    float3 ambientColor= float3(0.25, 0.25, 0.3);
 
-    float NdotL = max(dot(N_bumped, lightDir), 0.0);
-    float3 diffuse = 0.8 * lightColor * NdotL;
-
-    //---------------------------------------------------------
-    // (4) Specular term (Blinn-Phong)
-    //---------------------------------------------------------
-    float3 H = normalize(lightDir + viewDir);
-    float NdotH = max(dot(N_bumped, H), 0.0);
-    const float shininess = 100.0;
-    float3 specularColor = float3(1.0, 1.0, 1.0);
-    float3 specular = specularColor * pow(NdotH, shininess);
-    float specularIntensity = 0.5;
-    specular *= specularIntensity * lightColor;
+    float NdotL = max(dot(N, lightDir), 0.0);
+    float3 diffuse = lightColor * NdotL;
 
     // --------------------------------------------------------
-    // Strata coloring with triplanar Perlin height warp
+    // (3) Strata coloring — clean height-based color
     // --------------------------------------------------------
-    float perlinTop   = perlinNoise(uvTop * 4.0);
-    float perlinFront = perlinNoise(uvFront * 4.0);
-    float perlinSide  = perlinNoise(uvSide * 4.0);
-    float perlinVal   = perlinTop * blend.y + perlinFront * blend.z + perlinSide * blend.x;
-    float newHeight   = in.height + 1.0 * perlinVal;
+    float2 uv = in.worldPos.xz * 0.1;
+    float3 strataColor = computeStrataColor(in.height, uv);
 
-    float2 blendedUV  = uvTop * blend.y + uvFront * blend.z + uvSide * blend.x;
-    float3 strataColor = computeStrataColor(newHeight, blendedUV);
+    // Subtle color variation from grain noise only
+    strataColor = applyGrainNoise(strataColor, uv);
 
-    // Triplanar detail noise (eliminates stretching on cliffs)
-    float3 detailTop   = applyDetailNoise(strataColor, uvTop);
-    float3 detailFront = applyDetailNoise(strataColor, uvFront);
-    float3 detailSide  = applyDetailNoise(strataColor, uvSide);
-    float3 detailColor = detailTop * blend.y + detailFront * blend.z + detailSide * blend.x;
+    // Distance fog
+    strataColor = applyDistanceFog(strataColor, in.worldPos, cameraPos);
 
-    float3 patchColor  = applyGaussianPatches(detailColor, blendedUV);
-    float3 noisyColor  = applyGrainNoise(patchColor, blendedUV);
-
-    noisyColor         = applyDistanceFog(noisyColor, in.worldPos, cameraPos);
-
-    float3 litColor    = noisyColor * (ambientColor + diffuse) + specular;
+    float3 litColor = strataColor * (ambientColor + diffuse);
 
     //---------------------------------------------------------
-    // (5) Shadow
+    // (4) Shadow
     //---------------------------------------------------------
     float4 lightClip = frameData->lightViewProjMatrix * float4(in.worldPos, 1.0);
     float3 lightNDC  = lightClip.xyz / lightClip.w;
@@ -399,15 +345,21 @@ fragment half4 fragmentMain(
     float2 clampedUV = clamp(shadowUV, float2(0.0), float2(1.0));
     float  storedDepth = shadowTex.sample(shadowSampler, clampedUV).r;
 
-    float slopeScale   = 0.01;
-    float constantBias = 0.005;
-    float slope        = 1.0 - dot(N_bumped, lightDir);
-    float shadowBias   = max(0.005, constantBias + abs(slope) * slopeScale);
-
+    float shadowBias = 0.005;
     bool inShadow = (fragDepth > (storedDepth + shadowBias));
     if (inShadow) {
-        litColor = litColor * 0.1 + 0.2 * specular;
+        litColor *= 0.5;
     }
+
+    //---------------------------------------------------------
+    // (5) Fog of war
+    //---------------------------------------------------------
+    float2 fogUV = (in.worldPos.xz - frameData->fogOrigin) / frameData->fogWorldSize;
+    constexpr sampler fogSampler(address::clamp_to_edge, filter::linear);
+    float fogVal = fogTex.sample(fogSampler, fogUV).r;
+
+    float fogMul = smoothstep(0.0, 1.0, fogVal) * 0.15 + 0.85;
+    litColor *= fogMul;
 
     //---------------------------------------------------------
     // (6) Final output

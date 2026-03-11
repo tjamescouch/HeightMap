@@ -31,7 +31,7 @@ void TerrainChunk::buildMesh(const HeightField& hf, int lodLevel) {
     generateGrid(hf, vertsPerSide);
     computeNormals(vertsPerSide);
     generateIndices(vertsPerSide);
-    addSkirts(vertsPerSide, 5.0f);
+    addSkirts(vertsPerSide, 30.0f);
 
     state = ChunkState::UploadReady;
 }
@@ -70,7 +70,7 @@ void TerrainChunk::generateGrid(const HeightField& hf, int vertsPerSide) {
         }
     }
 
-    aabbMin = { originX, yMin - 5.0f, originZ };  // extend for skirts
+    aabbMin = { originX, yMin - 30.0f, originZ };  // extend for skirts
     aabbMax = { originX + chunkSize, yMax, originZ + chunkSize };
     center  = (aabbMin + aabbMax) * 0.5f;
 }
@@ -151,7 +151,7 @@ void TerrainChunk::addSkirts(int vertsPerSide, float skirtDrop) {
     // Add vertical skirt geometry at all 4 edges to hide LOD seams.
     // For each edge vertex, duplicate it with Y dropped, and add 2 triangles.
 
-    auto addEdgeSkirt = [&](int startIdx, int stride, int count) {
+    auto addEdgeSkirt = [&](int startIdx, int stride, int count, bool flipWinding) {
         for (int i = 0; i < count - 1; ++i) {
             uint16_t baseCount = static_cast<uint16_t>(cpuPositions.size());
 
@@ -183,25 +183,35 @@ void TerrainChunk::addSkirts(int vertsPerSide, float skirtDrop) {
             uint16_t bot0 = baseCount;
             uint16_t bot1 = baseCount + 1;
 
-            // Two triangles forming the skirt quad
-            cpuIndices.push_back(top0);
-            cpuIndices.push_back(bot0);
-            cpuIndices.push_back(top1);
+            if (flipWinding) {
+                // Reversed winding for outward-facing normals on north/east edges
+                cpuIndices.push_back(top0);
+                cpuIndices.push_back(top1);
+                cpuIndices.push_back(bot0);
 
-            cpuIndices.push_back(top1);
-            cpuIndices.push_back(bot0);
-            cpuIndices.push_back(bot1);
+                cpuIndices.push_back(top1);
+                cpuIndices.push_back(bot1);
+                cpuIndices.push_back(bot0);
+            } else {
+                cpuIndices.push_back(top0);
+                cpuIndices.push_back(bot0);
+                cpuIndices.push_back(top1);
+
+                cpuIndices.push_back(top1);
+                cpuIndices.push_back(bot0);
+                cpuIndices.push_back(bot1);
+            }
         }
     };
 
-    // North edge (iz=0, varying ix)
-    addEdgeSkirt(0, 1, vertsPerSide);
-    // South edge (iz=vertsPerSide-1, varying ix)
-    addEdgeSkirt((vertsPerSide - 1) * vertsPerSide, 1, vertsPerSide);
-    // West edge (ix=0, varying iz)
-    addEdgeSkirt(0, vertsPerSide, vertsPerSide);
-    // East edge (ix=vertsPerSide-1, varying iz)
-    addEdgeSkirt(vertsPerSide - 1, vertsPerSide, vertsPerSide);
+    // North edge (iz=0, varying ix) — faces -Z, needs flipped winding
+    addEdgeSkirt(0, 1, vertsPerSide, true);
+    // South edge (iz=vertsPerSide-1, varying ix) — faces +Z, default winding
+    addEdgeSkirt((vertsPerSide - 1) * vertsPerSide, 1, vertsPerSide, false);
+    // West edge (ix=0, varying iz) — faces -X, default winding
+    addEdgeSkirt(0, vertsPerSide, vertsPerSide, false);
+    // East edge (ix=vertsPerSide-1, varying iz) — faces +X, needs flipped winding
+    addEdgeSkirt(vertsPerSide - 1, vertsPerSide, vertsPerSide, true);
 
     indexCount = static_cast<uint32_t>(cpuIndices.size());
 }

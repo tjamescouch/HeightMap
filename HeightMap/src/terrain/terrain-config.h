@@ -9,11 +9,14 @@ struct TerrainConfig {
     // LOD
     int   numLODLevels     = 5;
     float lodDistances[5]  = { 200.0f, 500.0f, 1200.0f, 3000.0f, 8000.0f };
+    float lodHysteresis    = 0.2f;
 
     // Streaming
-    float loadRadius       = 5000.0f;
-    float unloadRadius     = 6000.0f;
+    float loadRadius       = 3500.0f;
+    float unloadRadius     = 4500.0f;
     int   maxChunksPerFrame = 16;
+    int   maxBuildQueueSize = 200;
+    int   streamInterval    = 1;    // scan every frame
 };
 
 #endif

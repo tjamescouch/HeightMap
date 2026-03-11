@@ -102,6 +102,14 @@ void TerrainManager::streamChunks(simd::float3 cameraPos) {
 
     std::vector<BuildRequest> newRequests;
 
+    // Check current build queue size to enforce cap
+    int currentQueueSize;
+    {
+        std::lock_guard<std::mutex> lock(workerMutex);
+        currentQueueSize = static_cast<int>(buildQueue.size());
+    }
+    if (currentQueueSize >= config.maxBuildQueueSize) return;
+
     for (int dz = -chunkRadius; dz <= chunkRadius; ++dz) {
         for (int dx = -chunkRadius; dx <= chunkRadius; ++dx) {
             int cx = camCX + dx;
@@ -126,11 +134,21 @@ void TerrainManager::streamChunks(simd::float3 cameraPos) {
                 pendingKeys.insert(key);
                 newRequests.push_back({cx, cz, desiredLOD});
             } else {
+                // LOD hysteresis: only rebuild if LOD differs AND distance has
+                // moved ≥20% past the threshold to prevent ping-pong
                 TerrainChunk* existing = it->second.get();
                 if (existing->getState() == ChunkState::Ready &&
                     existing->getLOD() != desiredLOD) {
-                    pendingKeys.insert(key);
-                    newRequests.push_back({cx, cz, desiredLOD});
+                    int currentLOD = existing->getLOD();
+                    float threshold = config.lodDistances[std::min(currentLOD, desiredLOD)];
+                    float hysteresisMargin = threshold * config.lodHysteresis;
+                    bool pastHysteresis = (desiredLOD > currentLOD)
+                        ? (dist > threshold + hysteresisMargin)
+                        : (dist < threshold - hysteresisMargin);
+                    if (pastHysteresis) {
+                        pendingKeys.insert(key);
+                        newRequests.push_back({cx, cz, desiredLOD});
+                    }
                 }
             }
         }
@@ -150,10 +168,12 @@ void TerrainManager::streamChunks(simd::float3 cameraPos) {
                   });
 
         std::lock_guard<std::mutex> lock(workerMutex);
-        for (auto& req : newRequests) {
-            buildQueue.push_back(req);
+        int spaceLeft = config.maxBuildQueueSize - static_cast<int>(buildQueue.size());
+        int toAdd = std::min(static_cast<int>(newRequests.size()), spaceLeft);
+        for (int i = 0; i < toAdd; ++i) {
+            buildQueue.push_back(newRequests[i]);
         }
-        workerCV.notify_all();
+        if (toAdd > 0) workerCV.notify_all();
     }
 }
 
@@ -182,8 +202,15 @@ void TerrainManager::update(simd::float3 cameraPos, simd::float4x4 viewProjMatri
     lastCameraPos = cameraPos;
 
     processUploads();
-    streamChunks(cameraPos);
-    unloadDistantChunks(cameraPos);
+
+    // Throttle full chunk scan to every N frames
+    // Stream/unload based on camera XZ position (for RTS, this is where we're looking)
+    ++frameCounter;
+    if (frameCounter >= config.streamInterval) {
+        frameCounter = 0;
+        streamChunks(cameraPos);
+        unloadDistantChunks(cameraPos);
+    }
 
     // Frustum cull
     frustum.extractFromMatrix(viewProjMatrix);

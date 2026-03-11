@@ -70,6 +70,9 @@ private:
     std::deque<BuildResult> uploadQueue;
     std::atomic<bool> shutdownWorkers{false};
 
+    // Frame counter for throttled streaming
+    int frameCounter = 0;
+
     // Helpers
     uint64_t chunkKey(int cx, int cz) const {
         return (static_cast<uint64_t>(static_cast<uint32_t>(cz)) << 32)
