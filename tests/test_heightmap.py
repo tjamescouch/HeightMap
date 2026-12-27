@@ -8,6 +8,7 @@ import unittest
 import numpy as np
 
 from heightmap.camera import Camera, make_projection_matrix
+from heightmap.renderer import SKYBOX_VERTICES
 from heightmap.terrain import HeightMap, pseudo_random, random_in_range
 from heightmap.world import HeightMapWorld
 
@@ -70,6 +71,19 @@ class TestPurePythonHeightMap(unittest.TestCase):
         s1 = world.step_agent("lily", "interact:glowing_lantern")
         self.assertEqual(s1["agents"]["lily"]["holding"], "glowing_lantern")
         self.assertGreaterEqual(s1["agents"]["lily"]["steps"], 1)
+
+    def test_skybox_12_triangles_non_degenerate_inward_ccw(self) -> None:
+        self.assertEqual(SKYBOX_VERTICES.shape, (36, 3))
+        tris = SKYBOX_VERTICES.reshape(12, 3, 3)
+        for idx, tri in enumerate(tris):
+            p0, p1, p2 = tri[0], tri[1], tri[2]
+            cross = np.cross(p1 - p0, p2 - p0)
+            double_area = float(np.linalg.norm(cross))
+            # Every 2x2 cube half-face triangle has area = 2.0 -> ||cross|| = 4.0 (zero degenerate triangles!)
+            self.assertAlmostEqual(double_area, 4.0, places=5, msg=f"Degenerate skybox triangle {idx}")
+            centroid = (p0 + p1 + p2) / 3.0
+            # Inward CCW normal points strictly toward the origin (0, 0, 0), so dot(cross, centroid) < 0
+            self.assertLess(float(np.dot(cross, centroid)), -3.9, msg=f"Wrong inward winding on skybox triangle {idx}")
 
 
 if __name__ == "__main__":
