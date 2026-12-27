@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "heightmap"
+version = "0.2.0"
+description = "Pure-Python procedural heightmap world and native macOS Metal terrain renderer (zero metal-cpp, zero third-party C++ headers)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Timothy James Couch" }]
+dependencies = [
+  "numpy>=1.24",
+  "Pillow>=10.0",
+]
+
+[project.optional-dependencies]
+metal = [
+  "pyobjc-core>=10.0; sys_platform == 'darwin'",
+  "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
+  "pyobjc-framework-Metal>=10.0; sys_platform == 'darwin'",
+]
+
+[project.scripts]
+heightmap = "heightmap.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["heightmap*"]
+
+[tool.setuptools.package-data]
+heightmap = ["assets/*.jpeg"]
