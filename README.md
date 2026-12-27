@@ -1,5 +1,7 @@
 # HeightMap
 
+![HeightMap Native macOS Metal Procedural Terrain](heightmap/assets/heightmap_preview.png)
+
 Pure-Python procedural heightmap world, interactive 3D object environment, and native macOS Metal GPU renderer — **zero `metal-cpp`, zero `stb_image.h`, zero redistributed third-party C++ headers (100% MIT)**.
 
 ## Highlights
