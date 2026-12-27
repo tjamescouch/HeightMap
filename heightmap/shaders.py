@@ -11,8 +11,8 @@ inline float toRadians(float degrees) { return degrees * (kPi / 180.0f); }
 float4x4 makeProjectionMatrix(float fovRad, float aspect, float nearZ, float farZ) {
     float yScale = 1.0f / tan(fovRad * 0.5f);
     float xScale = yScale / max(aspect, 1e-4f);
-    float zScale = -(farZ + nearZ) / (farZ - nearZ);
-    float zTranslation = -(2.0f * farZ * nearZ) / (farZ - nearZ);
+    float zScale = farZ / (nearZ - farZ);
+    float zTranslation = (farZ * nearZ) / (nearZ - farZ);
     return float4x4(
         float4(xScale, 0.0f, 0.0f, 0.0f),
         float4(0.0f, yScale, 0.0f, 0.0f),
@@ -197,11 +197,11 @@ fragment half4 fragmentMain(
 
     float4 lightClip = frameData.lightViewProjMatrix * float4(in.worldPos, 1.0f);
     float3 lightNDC  = lightClip.xyz / max(lightClip.w, 1e-6f);
-    float2 shadowUV  = clamp(0.5f * (lightNDC.xy + float2(1.0f, 1.0f)), float2(0.0f), float2(1.0f));
-    float  fragDepth = 0.5f * (lightNDC.z + 1.0f);
+    float2 shadowUV  = clamp(float2(0.5f * (lightNDC.x + 1.0f), 0.5f * (1.0f - lightNDC.y)), float2(0.0f), float2(1.0f));
+    float  fragDepth = lightNDC.z;
     float  storedDepth = shadowTex.sample(shadowSampler, shadowUV).r;
-    float  shadowBias  = max(0.005f, 0.005f + abs(1.0f - dot(N_bumped, lightDir)) * 0.01f);
-    if (fragDepth > (storedDepth + shadowBias)) {
+    float  shadowBias  = max(0.003f, 0.003f + abs(1.0f - dot(N_bumped, lightDir)) * 0.008f);
+    if (fragDepth > (storedDepth + shadowBias) && fragDepth <= 1.0f) {
         litColor = litColor * 0.28f + 0.15f * specular;
     }
     return half4(half3(litColor), half(1.0f));
@@ -257,8 +257,8 @@ inline float toRadians(float degrees) { return degrees * (kPi / 180.0f); }
 float4x4 makeProjectionMatrix(float fovRad, float aspect, float nearZ, float farZ) {
     float yScale = 1.0f / tan(fovRad * 0.5f);
     float xScale = yScale / max(aspect, 1e-4f);
-    float zScale = -(farZ + nearZ) / (farZ - nearZ);
-    float zTranslation = -(2.0f * farZ * nearZ) / (farZ - nearZ);
+    float zScale = farZ / (nearZ - farZ);
+    float zTranslation = (farZ * nearZ) / (nearZ - farZ);
     return float4x4(
         float4(xScale, 0.0f, 0.0f, 0.0f),
         float4(0.0f, yScale, 0.0f, 0.0f),
@@ -289,7 +289,9 @@ vertex SkyVertexOut skyVertex(
     float aspect = uniforms.aspectFov.x > 0.01f ? uniforms.aspectFov.x : 1.0f;
     float fovRad = toRadians(uniforms.aspectFov.y > 1.0f ? uniforms.aspectFov.y : 65.0f);
     out.position = makeProjectionMatrix(fovRad, aspect, 0.1f, 100.0f) * (rotView * float4(pos, 1.0f));
-    out.texCoord = pos;
+    // Metal cubemap +Z slice faces +Z with +s = +X and -Z slice faces -Z with +s = -X;
+    // flipping Z maps right-handed world space (-Z forward) cleanly onto standard px/nx/py/ny/pz/nz skybox faces.
+    out.texCoord = float3(pos.x, pos.y, -pos.z);
     return out;
 }
 

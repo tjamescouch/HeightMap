@@ -16,18 +16,18 @@ from .terrain import HeightMap
 
 SKYBOX_VERTICES = np.array(
     [
-        # +X
-        [+1, -1, -1], [+1, -1, +1], [+1, +1, -1], [+1, +1, -1], [+1, -1, +1], [+1, +1, +1],
-        # -X
-        [-1, -1, +1], [-1, -1, -1], [-1, +1, +1], [-1, +1, +1], [-1, -1, -1], [-1, +1, -1],
-        # +Y
-        [-1, +1, -1], [+1, +1, -1], [-1, +1, +1], [-1, +1, +1], [+1, +1, -1], [+1, +1, +1],
-        # -Y
-        [+1, -1, -1], [-1, -1, -1], [+1, -1, +1], [+1, -1, +1], [-1, -1, -1], [-1, -1, +1],
-        # +Z
-        [+1, -1, +1], [-1, -1, +1], [+1, +1, +1], [+1, +1, +1], [-1, -1, +1], [-1, +1, +1],
-        # -Z
-        [-1, -1, -1], [+1, -1, -1], [-1, +1, -1], [-1, +1, -1], [+1, -1, -1], [-1, +1, -1],
+        # +X (right) — inward CCW from origin
+        [+1, -1, -1], [+1, -1, +1], [+1, +1, +1], [+1, -1, -1], [+1, +1, +1], [+1, +1, -1],
+        # -X (left) — inward CCW from origin
+        [-1, -1, +1], [-1, -1, -1], [-1, +1, -1], [-1, -1, +1], [-1, +1, -1], [-1, +1, +1],
+        # +Y (zenith sky) — inward CCW from origin
+        [-1, +1, -1], [+1, +1, -1], [+1, +1, +1], [-1, +1, -1], [+1, +1, +1], [-1, +1, +1],
+        # -Y (nadir) — inward CCW from origin
+        [-1, -1, +1], [+1, -1, +1], [+1, -1, -1], [-1, -1, +1], [+1, -1, -1], [-1, -1, -1],
+        # +Z (back) — inward CCW from origin
+        [+1, -1, +1], [-1, -1, +1], [-1, +1, +1], [+1, -1, +1], [-1, +1, +1], [+1, +1, +1],
+        # -Z (forward) — inward CCW from origin
+        [-1, -1, -1], [+1, -1, -1], [+1, +1, -1], [-1, -1, -1], [+1, +1, -1], [-1, +1, -1],
     ],
     dtype=np.float32,
 )
@@ -64,7 +64,8 @@ class MetalHeightMapRenderer:
         self.command_queue = self.device.newCommandQueue()
         self.height_map = HeightMap(num_samples_per_row=samples, width=width)
         self.height_map.build()
-        self.camera = Camera(start_pos=(0.0, 10.0, 0.0))
+        self.camera = Camera(start_pos=(0.0, 5.0, 8.0))
+        self.camera.pitch(-8.0)
         self.walk_grounded = False
         self.keys_down: Set[str] = set()
 
@@ -201,20 +202,12 @@ class MetalHeightMapRenderer:
         if self.walk_grounded:
             self.camera.clamp_above_terrain(self.height_map, eye_height=1.45)
 
-    def draw_into_mtk_view(self, mtk_view) -> None:
+    def render_pass_into_descriptor(self, cmd, rpd, width_px: float, height_px: float) -> None:
         Metal = self.Metal
-        self.step_controls(1.0 / 60.0)
-        rpd = mtk_view.currentRenderPassDescriptor()
-        drawable = mtk_view.currentDrawable()
-        if rpd is None or drawable is None:
-            return
-
         ortho_half = self.height_map.width * 0.5
         light_view = look_at_matrix(self.light_pos, (0.0, 0.0, 0.0), (0.0, 1.0, 0.0))
         light_proj = make_orthographic_matrix(-ortho_half, ortho_half, -ortho_half, ortho_half, 20.0, 500.0)
         light_vp = col_major_mul(light_proj, light_view)
-
-        cmd = self.command_queue.commandBuffer()
 
         # 1. Shadow depth pass
         sh_rpd = Metal.MTLRenderPassDescriptor.renderPassDescriptor()
@@ -235,15 +228,15 @@ class MetalHeightMapRenderer:
         sh_enc.endEncoding()
 
         # 2. Main skybox + bump-mapped terrain pass
-        ds_size = mtk_view.drawableSize()
-        aspect = float(ds_size.width) / max(1.0, float(ds_size.height))
+        aspect = float(width_px) / max(1.0, float(height_px))
         vmat = self.camera.get_view_matrix()
         f_bytes = pack_frame_data(vmat, self.camera.get_position(), aspect, light_vp, self.light_dir, 65.0)
 
         enc = cmd.renderCommandEncoderWithDescriptor_(rpd)
         enc.setRenderPipelineState_(self.sky_pso)
         enc.setDepthStencilState_(self.sky_depth_state)
-        enc.setCullMode_(Metal.MTLCullModeFront)
+        enc.setFrontFacingWinding_(Metal.MTLWindingCounterClockwise)
+        enc.setCullMode_(Metal.MTLCullModeNone)
         sky_u = vmat.tobytes() + struct.pack("<4f", aspect, 65.0, 0.0, 0.0)
         enc.setVertexBuffer_offset_atIndex_(self.sky_vbuf, 0, 0)
         enc.setVertexBytes_length_atIndex_(sky_u, len(sky_u), 1)
@@ -252,8 +245,8 @@ class MetalHeightMapRenderer:
 
         enc.setRenderPipelineState_(self.terrain_pso)
         enc.setDepthStencilState_(self.depth_state)
-        enc.setCullMode_(Metal.MTLCullModeBack)
         enc.setFrontFacingWinding_(Metal.MTLWindingCounterClockwise)
+        enc.setCullMode_(Metal.MTLCullModeBack)
         enc.setVertexBuffer_offset_atIndex_(self.pos_buf, 0, 0)
         enc.setVertexBuffer_offset_atIndex_(self.col_buf, 0, 1)
         enc.setVertexBuffer_offset_atIndex_(self.nrm_buf, 0, 2)
@@ -266,6 +259,55 @@ class MetalHeightMapRenderer:
         enc.drawPrimitives_vertexStart_vertexCount_(Metal.MTLPrimitiveTypeTriangle, 0, self.height_map.get_num_vertices())
         enc.endEncoding()
 
+    def render_offscreen_rgba(self, width: int = 640, height: int = 480) -> np.ndarray:
+        """Render a full shadow-mapped Metal GPU frame offscreen and return `(H, W, 4)` uint8 RGBA."""
+        Metal = self.Metal
+        c_desc = Metal.MTLTextureDescriptor.texture2DDescriptorWithPixelFormat_width_height_mipmapped_(
+            Metal.MTLPixelFormatBGRA8Unorm_sRGB, int(width), int(height), False
+        )
+        c_desc.setUsage_(Metal.MTLTextureUsageRenderTarget | Metal.MTLTextureUsageShaderRead)
+        c_desc.setStorageMode_(Metal.MTLStorageModeShared)
+        col_tex = self.device.newTextureWithDescriptor_(c_desc)
+
+        d_desc = Metal.MTLTextureDescriptor.texture2DDescriptorWithPixelFormat_width_height_mipmapped_(
+            Metal.MTLPixelFormatDepth32Float, int(width), int(height), False
+        )
+        d_desc.setUsage_(Metal.MTLTextureUsageRenderTarget)
+        d_desc.setStorageMode_(Metal.MTLStorageModePrivate)
+        dep_tex = self.device.newTextureWithDescriptor_(d_desc)
+
+        rpd = Metal.MTLRenderPassDescriptor.renderPassDescriptor()
+        ca = rpd.colorAttachments().objectAtIndexedSubscript_(0)
+        ca.setTexture_(col_tex)
+        ca.setLoadAction_(Metal.MTLLoadActionClear)
+        ca.setStoreAction_(Metal.MTLStoreActionStore)
+        ca.setClearColor_(Metal.MTLClearColorMake(1.0, 0.0, 1.0, 1.0))  # bright magenta sentinel if any sky triangle ever leaks!
+        da = rpd.depthAttachment()
+        da.setTexture_(dep_tex)
+        da.setLoadAction_(Metal.MTLLoadActionClear)
+        da.setStoreAction_(Metal.MTLStoreActionDontCare)
+        da.setClearDepth_(1.0)
+
+        cmd = self.command_queue.commandBuffer()
+        self.render_pass_into_descriptor(cmd, rpd, float(width), float(height))
+        cmd.commit()
+        cmd.waitUntilCompleted()
+
+        buf = bytearray(int(width) * int(height) * 4)
+        region = Metal.MTLRegionMake2D(0, 0, int(width), int(height))
+        col_tex.getBytes_bytesPerRow_fromRegion_mipmapLevel_(buf, int(width) * 4, region, 0)
+        bgra = np.frombuffer(buf, dtype=np.uint8).reshape(int(height), int(width), 4)
+        return bgra[..., [2, 1, 0, 3]].copy()
+
+    def draw_into_mtk_view(self, mtk_view) -> None:
+        self.step_controls(1.0 / 60.0)
+        rpd = mtk_view.currentRenderPassDescriptor()
+        drawable = mtk_view.currentDrawable()
+        if rpd is None or drawable is None:
+            return
+        ds_size = mtk_view.drawableSize()
+        cmd = self.command_queue.commandBuffer()
+        self.render_pass_into_descriptor(cmd, rpd, float(ds_size.width), float(ds_size.height))
         cmd.presentDrawable_(drawable)
         cmd.commit()
 

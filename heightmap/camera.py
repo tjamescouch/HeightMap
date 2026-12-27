@@ -15,12 +15,11 @@ def _normalize(v: np.ndarray) -> np.ndarray:
 
 
 def make_projection_matrix(fov_rad: float, aspect: float, near: float, far: float) -> np.ndarray:
-    """Column-major 4x4 perspective matrix matching `shaders.h` `makeProjectionMatrix`."""
+    """Column-major right-handed Metal `[0, 1]` NDC perspective matrix (`z_view = -near -> 0`, `z_view = -far -> 1`)."""
     y_scale = 1.0 / math.tan(float(fov_rad) * 0.5)
     x_scale = y_scale / max(1e-6, float(aspect))
-    z_scale = -(far + near) / (far - near)
-    z_trans = -(2.0 * far * near) / (far - near)
-    # Stored as `M[col, row]` so `tobytes()` matches `simd::float4x4` column-major Metal memory layout!
+    z_scale = float(far) / float(near - far)
+    z_trans = float(far * near) / float(near - far)
     cols = np.array(
         [
             [x_scale, 0.0, 0.0, 0.0],
@@ -60,19 +59,19 @@ def make_orthographic_matrix(
 
 
 def look_at_matrix(eye: Sequence[float], center: Sequence[float], up: Sequence[float]) -> np.ndarray:
-    """Column-major `simd::float4x4` `lookAt` view matrix matching `Camera::lookAt` in `camera.h`."""
+    """Column-major right-handed `simd::float4x4` `lookAt` matrix (`+X` right, `+Y` up, `-Z` forward into screen)."""
     eye_v = np.asarray(eye, dtype=np.float32)
     ctr_v = np.asarray(center, dtype=np.float32)
     up_v = np.asarray(up, dtype=np.float32)
     f = _normalize(ctr_v - eye_v)
-    r = _normalize(np.cross(up_v, f))
-    u = np.cross(f, r).astype(np.float32)
+    s = _normalize(np.cross(f, up_v))
+    u = np.cross(s, f).astype(np.float32)
     return np.array(
         [
-            [r[0], u[0], f[0], 0.0],
-            [r[1], u[1], f[1], 0.0],
-            [r[2], u[2], f[2], 0.0],
-            [-float(np.dot(r, eye_v)), -float(np.dot(u, eye_v)), -float(np.dot(f, eye_v)), 1.0],
+            [s[0], u[0], -f[0], 0.0],
+            [s[1], u[1], -f[1], 0.0],
+            [s[2], u[2], -f[2], 0.0],
+            [-float(np.dot(s, eye_v)), -float(np.dot(u, eye_v)), float(np.dot(f, eye_v)), 1.0],
         ],
         dtype=np.float32,
     )
